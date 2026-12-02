@@ -1,0 +1,5 @@
+/.venv-coral/
+/.venv-coral-cuda13/
+/results/
+/assets/edgetpu/
+__pycache__/
