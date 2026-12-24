@@ -58,11 +58,11 @@ USB 호스트 결과는 GX10에서 `scp "$usb_host:coral-week1/mobilenet.json" r
 USB 데이터 케이블을 연결한 PC에서 `adb devices -l`로 보드를 확인하고 `adb shell`로 들어간다. 연결된 Android 기기가 여럿이면 `adb -s SERIAL shell`에서 실제 Coralboard의 식별자를 지정한다. 보드 셸에서 현재 이미지와 남은 공간을 확인한다.
 
 ```sh
-cat /etc/os-release
+cat /etc/astra_version
 df -h /home/root
 ```
 
-제조사의 현재 예제는 I/O Edition의 Astra SDK 2.5.0과 Coralboard SL의 2.6.1을 기준으로 한다. 이전 이미지에서는 설치된 SDK에 맞는 예제 릴리스를 사용한다. 다음은 **보드에 인터넷이 연결되어 있고 해당 버전과 호환되는 경우**의 명령이다. 저장 공간이 큰 `/home/root`에서 실행한다. [보드 접속](https://developers.google.com/coral/products/SL2610-get-started) · [Synaptics의 지원 이미지와 기본 환경](https://github.com/synaptics-astra-demos/sl2610-examples) · [이미지 분류 예제](https://github.com/synaptics-astra-demos/sl2610-examples/blob/main/image_classification/README.md)
+제조사의 현재 예제는 I/O Edition의 Astra SDK 2.5.0과 Coralboard SL의 2.7.0을 기준으로 한다(`c8c7712`, 2026-12-14). 이전 이미지에서는 설치된 SDK에 맞는 예제 릴리스를 사용한다. 다음은 **보드에 인터넷이 연결되어 있고 해당 버전과 호환되는 경우**의 명령이다. 저장 공간이 큰 `/home/root`에서 실행한다. [보드 접속](https://developers.google.com/coral/products/SL2610-get-started) · [Synaptics의 지원 이미지와 기본 환경](https://github.com/synaptics-astra-demos/sl2610-examples) · [이미지 분류 예제](https://github.com/synaptics-astra-demos/sl2610-examples/blob/main/image_classification/README.md)
 
 ```sh
 cd /home/root
@@ -70,24 +70,30 @@ test -d sl2610-examples/.git || git clone --recurse-submodules https://github.co
 cd sl2610-examples
 git submodule update --init --recursive
 git rev-parse HEAD
-python3 -m venv --system-site-packages .venv
+./setup_demos.sh
 . .venv/bin/activate
-python -m pip install -r requirements.txt
 cd image_classification
-python -m pip install -r requirements.txt
 python setup_demo.py
 python run_cli.py --image ../samples/cat.jpg > /home/root/coral-mobilenet.log
 cat /home/root/coral-mobilenet.log
 ```
 
-Torq 런타임에서 반복 추론을 지원하는 버전이면 같은 보드 셸의 `image_classification` 디렉터리에서 아래를 실행한다. 출력은 프로파일러가 준비한 입력으로 워밍업 1회 후 30회 측정한 평균이다. 새 분류 / 고양이 분류 데모의 모델 가중치와 입력은 서로 다르므로, 데모 시간으로 두 세대의 속도비를 계산하기 전에 동일한 모델과 입력으로 맞춘다. [Torq 프로파일러](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/torq_runtime.html)
+Coralboard SL에서 실행한 결과와 네트워크 설정은 [Coralboard SL 실습 기록](CORALBOARD.md)에 정리했다.
+
+Torq 런타임에서 반복 추론을 지원하는 버전이면 같은 보드 셸의 `sl2610-examples` 디렉터리에서 아래를 실행한다. `run_cli.py`가 끝나면서 NPU 클럭을 최소로 내리므로 측정 전에 다시 올린다. 기본 dmabuf 할당 방식에서는 입력을 장치 버퍼로 넘겨야 하므로 `device_io=True`를 지정한다. 출력은 프로파일러가 준비한 입력으로 워밍업 1회 후 30회 측정한 평균이다. 새 분류 / 고양이 분류 데모의 모델 가중치와 입력은 서로 다르므로, 데모 시간으로 두 세대의 속도비를 계산하기 전에 동일한 모델과 입력으로 맞춘다. [Torq 프로파일러](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/torq_runtime.html)
 
 ```sh
+cd /home/root/sl2610-examples
 python - <<'PY'
+from app_utils.npu import cleanup_npu_after_inference, setup_npu_for_inference
 from torq.runtime import profile_vmfb_inference_time
 
-model = "../models/Synaptics/mobilenet_v2-int8-torq/MobileNetv2_int8.vmfb"
-average = profile_vmfb_inference_time(model, n_iters=30, do_warmup=True, device="torq")
+model = "models/Synaptics/mobilenet_v2-int8-torq/MobileNetv2_int8.vmfb"
+setup_npu_for_inference()
+try:
+    average = profile_vmfb_inference_time(model, n_iters=30, do_warmup=True, device="torq", device_io=True)
+finally:
+    cleanup_npu_after_inference()
 print(f"SL2610 MobileNetV2 warm mean (30 iterations) = {average:.3f} ms")
 PY
 ```
