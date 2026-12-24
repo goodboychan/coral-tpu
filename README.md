@@ -27,5 +27,6 @@ bash setup-gx10-coral.sh
 | --- | --- |
 | [트랙별 8주 가이드](coral_lab/TRACKS.md) · [PDF](docs/coral-8week-guide-ko.pdf) | 코딩, 압축·수치 형식, JAX·Coral, 기술 경험 설명을 주차별로 연습합니다. |
 | [첫 주 장비 실습](coral_lab/WEEK1.md) | USB Accelerator, Mendel Dev Board, Synaptics Coralboard에서 실행할 명령과 측정 결과를 가져오는 방법입니다. |
+| [Coralboard SL 실습 기록](coral_lab/CORALBOARD.md) | Coralboard SL의 셋업, MobileNetV2 지연 시간과 전처리 비교, EmbeddingGemma-2 검색 결과입니다. |
 
 1세대 Edge TPU 컴파일러와 Synaptics Torq 컴파일러의 공식 배포판은 x86-64 Linux에서 실행합니다. GX10은 모델 학습과 내보내기에 사용하고, 보드에서는 해당 보드용으로 컴파일한 모델을 실행합니다. [Edge TPU 컴파일러](https://coral.ai/docs/edgetpu/compiler/) · [Torq 컴파일러](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/introduction.html)
