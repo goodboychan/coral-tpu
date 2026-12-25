@@ -1,5 +1,5 @@
 #!/bin/sh
-# 사용법: sh env_report.sh | tee env_report.txt
+# Usage: sh env_report.sh | tee env_report.txt
 REPO=${1:-/home/root/sl2610-examples}
 NPU=/sys/class/devfreq/f7600000.synpu
 

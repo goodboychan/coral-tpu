@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Coralboard SL (Astra SDK v2.7.0, kernel 6.12.113)용 cdc-acm.ko 빌드
-# GX10(aarch64) 또는 x86 리눅스/WSL2의 Ubuntu에서 실행한다.
+# Build cdc-acm.ko for the Coralboard SL (Astra SDK v2.7.0, kernel 6.12.113).
+# Run on Ubuntu on the GX10 (aarch64), x86 Linux, or WSL2.
 #   sudo apt install build-essential flex bison bc libssl-dev libelf-dev kmod git
-#   x86에서는 gcc-aarch64-linux-gnu도 설치한다.
+#   On x86, also install gcc-aarch64-linux-gnu.
 set -euo pipefail
 
 TAG=scarthgap_6.12_v2.7.0
@@ -26,8 +26,8 @@ scripts/config --module USB_ACM
 make -s olddefconfig
 make -s -j"$(nproc)" modules_prepare
 
-# 커널 전체를 빌드하지 않아 심볼 경고가 나오지만, 심볼은 보드의 커널에 있다.
+# Symbol warnings appear because the full kernel is not built; the board's kernel has the symbols.
 KBUILD_MODPOST_WARN=1 make -s M=drivers/usb/class cdc-acm.ko 2>/dev/null
 
 modinfo drivers/usb/class/cdc-acm.ko | grep -E 'vermagic|v1A86p55D3'
-echo "완료: $PWD/drivers/usb/class/cdc-acm.ko"
+echo "Done: $PWD/drivers/usb/class/cdc-acm.ko"
