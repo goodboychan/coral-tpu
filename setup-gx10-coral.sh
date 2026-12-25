@@ -111,4 +111,4 @@ if ((gpu)); then
     setup_env .venv-coral-cuda13 'jax[cuda13]'
     JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false .venv-coral-cuda13/bin/python "$kit/host_smoke.py" --train-step --backend gpu --output-dir results/host-gpu
 fi
-printf '\nReady: %s\nStudy guide: %s/TRACKS.md\nFirst lab: %s/WEEK1.md\nCPU report: %s/results/host/baseline.json\n' "$repo" "$kit" "$kit" "$repo"
+printf '\nReady: %s\nFirst lab: %s/WEEK1.md\nCPU report: %s/results/host/baseline.json\n' "$repo" "$kit" "$repo"

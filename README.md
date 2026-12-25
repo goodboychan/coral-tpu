@@ -2,8 +2,6 @@
 
 Hands-on labs for training JAX models on a GX10 and measuring inference on Coral boards. The first lab checks the host setup with a small Flax CNN, then runs the same MobileNetV2 model and parrot photo on a Coral USB Accelerator and a first-generation Dev Board.
 
-The guides linked below are written in Korean.
-
 ## Getting started on the GX10
 
 You need Linux, Git, and Python 3.12 with venv (or uv).
@@ -27,7 +25,6 @@ In the report, `backend` shows which device ran the model, and `training` shows 
 
 | Document | Contents |
 | --- | --- |
-| [Eight-week guide by track](coral_lab/TRACKS.md) · [PDF](docs/coral-8week-guide-ko.pdf) | Weekly practice in coding, compression and number formats, JAX and Coral, and explaining technical experience. |
 | [Week 1 hardware labs](coral_lab/WEEK1.md) | Commands to run on the USB Accelerator, the Mendel Dev Board, and the Synaptics Coralboard, and how to collect the results. |
 | [Coralboard SL lab notes](coral_lab/CORALBOARD.md) | Coralboard SL setup, MobileNetV2 latency, an input preprocessing comparison, and EmbeddingGemma-2 search results. |
 
