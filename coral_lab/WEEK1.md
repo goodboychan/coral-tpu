@@ -22,7 +22,7 @@ The `cpu` or `gpu` shown in the host results is the GX10 device that JAX used. R
 
 ## USB Accelerator and Mendel Dev Board
 
-On the USB host, use **Python 3.6–3.9** with the Coral runtime and PyCoral installed. On a new Debian-based host, follow the official USB guide: register the Coral package repository, install `libedgetpu1-std` and `python3-pycoral`, and then reconnect the USB device. Boot the Dev Board into its existing Mendel system, then run `mdt devices` and `mdt shell` on the connected PC to open a shell on the board. If SSH is already set up, you can use that instead. [USB get-started guide](https://coral.ai/docs/accelerator/get-started/) · [Dev Board get-started guide](https://coral.ai/docs/dev-board/get-started/)
+On the USB host, use **Python 3.6–3.9** with the Coral runtime and PyCoral installed. On a new Debian-based host, follow the official USB guide: register the Coral package repository, install `libedgetpu1-std` and `python3-pycoral`, and then reconnect the USB device. On December 25, 2026, the guide's `coral-edgetpu-stable` apt repository returned 404, so check that it is available first. Boot the Dev Board into its existing Mendel system, then run `mdt devices` and `mdt shell` on the connected PC to open a shell on the board. If SSH is already set up, you can use that instead. [USB get-started guide](https://coral.ai/docs/accelerator/get-started/) · [Dev Board get-started guide](https://coral.ai/docs/dev-board/get-started/)
 
 The repository on the GX10 has the official MobileNetV2 bird classification model, its labels, and `parrot.jpg` in `assets/edgetpu/`. **On the GX10**, bundle them with the measurement script as shown below. The example sends the bundle to the USB host over SSH, and to Mendel over MDT from the PC connected by USB. If the PC running MDT is not the GX10, copy the bundle to that PC first.
 
@@ -104,6 +104,44 @@ To collect the log from a board connected to the GX10 over USB, run `mkdir -p re
 
 The official releases of both the first-generation `edgetpu_compiler` and Synaptics `torq-compiler` run on **x86-64 Linux**. The GX10 is ARM64. The two hardware demos above include a precompiled `.tflite` and `.vmfb`, respectively. [Edge TPU Compiler requirements](https://coral.ai/docs/edgetpu/compiler/) · [Torq compiler requirements](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/introduction.html)
 
-- **Edge TPU** · Install `edgetpu_compiler` on an x86-64 PC and download the uncompiled model [bird_quant.tflite](https://github.com/google-coral/test_data/blob/master/mobilenet_v2_1.0_224_inat_bird_quant.tflite) to a lab directory on that PC. Run `mkdir -p compiled`, then `edgetpu_compiler -s -o compiled mobilenet_v2_1.0_224_inat_bird_quant.tflite`. Keep the model and the operation placement log from the output directory.
+- **Edge TPU** · Get `edgetpu_compiler` on an x86-64 PC as shown in [Edge TPU compile result](#edge-tpu-compile-result). To compile the bird model used above, download the uncompiled [bird_quant.tflite](https://github.com/google-coral/test_data/blob/master/mobilenet_v2_1.0_224_inat_bird_quant.tflite) to a lab directory on that PC. Run `mkdir -p compiled`, then the same compiler command with `mobilenet_v2_1.0_224_inat_bird_quant.tflite` as the input. Keep the model and the operation placement log from the output directory.
 - **Torq** · On an x86-64 PC, create a separate Python 3.12 virtual environment and install `torq-compiler` and `torq-runtime` versions that match the board's runtime. In the directory with the vendor's MobileNetV2 MLIR file, build with `torq-compile MobileNetV2_int8.mlir -o mobilenetv2_int8.vmfb`. Before deploying to hardware, check the model guide for the `--torq-hw` option and runtime version specified for your board. [Torq Quickstart](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/getting_started.html)
 - **Google Coral NPU simulator** · Clone the [public source](https://github.com/google-coral/coralnpu-compiler) into a separate Linux build directory and follow that commit's README for submodule initialization, patches, and the Bazel build. The README we checked lists Bazel 9.1.0, Clang/LLD 19, CMake 3.26 or later, and Python 3.13. An ARM64 target label alone does not prove that a native GX10 build will work. After building, run `./examples/mobilenetv2-jax-aot/test_classify.sh` from the repository root. It converts a JAX MobileNetV2 to StableHLO and VMFB, then classifies an image using the host and simulator. Label this time as a simulation result. [Google example](https://developers.google.com/coral/guides/software/using-mlir-compiler)
+
+### Edge TPU compile result
+
+On December 25, 2026, the vendor's int8 MobileNetV2 was compiled for the first-generation Edge TPU on WSL2 (x86-64). The official docs install the compiler from the `coral-edgetpu-stable` apt repository, but that repository returned 404 that day. These commands use compiler 14.1 from Google's GitHub repository instead and do not need `sudo`.
+
+```bash
+mkdir -p ~/coral-week1/edgetpu
+cd ~/coral-week1/edgetpu
+git clone --depth 1 --filter=blob:none --sparse https://github.com/google-coral/edgetpu edgetpu-repo
+git -C edgetpu-repo sparse-checkout set compiler/x86_64
+curl -fL -o MobileNetV2_int8.tflite \
+  https://huggingface.co/Synaptics/MobileNetV2/resolve/9c382aa74bac5525556a8c8c20bee2c71078fb17/MobileNetV2_int8.tflite
+echo '0071f08139e4415ffffa8f5e87ae634490d3e1d1d94badc0249e8f085e07fe4c  MobileNetV2_int8.tflite' | sha256sum -c
+
+mkdir -p compiled
+./edgetpu-repo/compiler/x86_64/edgetpu_compiler --show_operations --out_dir compiled \
+  MobileNetV2_int8.tflite | tee compiled/stdout.txt
+```
+
+| Item | Value |
+| --- | --- |
+| Compiler | 14.1.317412892 (`google-coral/edgetpu` commit `5020de9`) |
+| Input model | 4,016,080 bytes, SHA-256 `0071f081…` |
+| Output model | 4,215,360 bytes |
+| Operations mapped to the Edge TPU | 65 of 65 |
+| Edge TPU subgraphs | 1 |
+| On-chip memory used for parameters | 3.89 MiB |
+| On-chip memory remaining for parameters | 3.02 MiB |
+| Off-chip memory for parameters | 0 B |
+
+No operations fall back to the CPU, and all parameters fit in on-chip memory, so none need to be streamed to the device on every inference. This is the compiler's placement plan, not a speed or accuracy measurement. The compiled model has not yet been run on an Edge TPU.
+
+A second compile gave the same placement and memory figures but a different SHA-256 for the output file. When comparing devices, copy the same compiled file to each one instead of compiling again.
+
+Two parts of the log point to different causes when a model is slow:
+
+- **Operations on the CPU** · The model contains something the Edge TPU does not support. By default, the compiler also leaves everything after the first unsupported operation on the CPU, so the subgraph count can still be 1.
+- **Off-chip memory above 0 B** · The parameters do not all fit on the chip. The rest are sent again on every inference, which costs more over a slow USB link.
