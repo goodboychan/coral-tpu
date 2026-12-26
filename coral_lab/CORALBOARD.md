@@ -82,42 +82,56 @@ done
 
 `Time:` covers only the runtime's inference call, not preprocessing or input/output copies. Each run started a new process, so all ten values are the first inference after loading the model. The board was at about 48 °C right after the measurement.
 
-The 7.248 ms in the example README was recorded on [April 17, 2026](https://github.com/synaptics-astra-demos/sl2610-examples/commit/1e51d2a684ac99aeaddae5a729a9ea35cf030ef2). The runtime, model file, and measured section have changed since then, so the two values are not directly comparable.
+The 7.248 ms in the example README was recorded on [April 17, 2026](https://github.com/synaptics-astra-demos/sl2610-examples/commit/1e51d2a684ac99aeaddae5a729a9ea35cf030ef2). The runtime, model file, and measured section have changed since then, so the two values are not directly comparable. A new build of the model runs in about 2.8 ms; see [below](#the-examples-model-file-is-slower-than-a-new-build).
 
-### Latency after warm-up, compared with the USB Accelerator
+### Same model and input on three Coral devices
 
-On December 26, [`npy_bench.py`](coralboard/npy_bench.py) ran the model with the same preprocessed input, `sample_input.npy`, that was used for the [USB Accelerator](WEEK1.md#edge-tpu-inference-result). It times the first inference, then 50 more after 5 warm-up runs. Copy the script and the input to `/home/root` on the board, then run:
+On December 26, the Coralboard was compared with the two first-generation devices using the same source model and the same input:
+
+- **Model** · `MobileNetV2_int8.tflite` (SHA-256 `0071f081…`), compiled for each device. The Edge TPU build is described in the [week 1 guide](WEEK1.md#edge-tpu-compile-result).
+- **Input** · the preprocessed `sample_input.npy` (SHA-256 `0f4458e9…`).
+
+Build the Coralboard model on an x86-64 PC. The compiler version matches the board's runtime, and the build takes about 50 seconds.
+
+```bash
+mkdir -p ~/coral-week1/torq
+cd ~/coral-week1/torq
+uv venv --python 3.12 venv
+uv pip install --python venv/bin/python 'torq-compiler[tflite]==2.3.2'
+venv/bin/tosa-converter-for-tflite ../edgetpu/MobileNetV2_int8.tflite --text -o MobileNetV2_int8.mlir
+venv/bin/torq-compile MobileNetV2_int8.mlir -o MobileNetV2_int8_sl2610.vmfb --torq-hw=SL2610
+```
+
+Copy the `.vmfb`, the input, and [`npy_bench.py`](coralboard/npy_bench.py) to `/home/root` on the board, then run:
 
 ```sh
 cd /home/root
-sl2610-examples/.venv/bin/python npy_bench.py sample_input.npy --output bench/run1.json
+sl2610-examples/.venv/bin/python npy_bench.py sample_input.npy --model MobileNetV2_int8_sl2610.vmfb --output bench/same1.json
 ```
 
-Each run is a new process. *Inference call* is the section that `run_cli.py` prints as `Time:`. *With copies* also includes copying the input to a device buffer and reading the output.
+| First run on each device | Coralboard SL | USB Accelerator | Mendel Dev Board |
+| --- | ---: | ---: | ---: |
+| First inference | 3.476 ms | 12.924 ms | 15.163 ms |
+| Median after warm-up (50 runs) | 3.165 ms | 4.206 ms | 8.011 ms |
+| p95 after warm-up | 3.198 ms | 4.251 ms | 9.130 ms |
+| Top class (int8 output) | 281, tabby cat (9) | 281, tabby cat (15) | 281, tabby cat (15) |
 
-| Measurement (ms) | Run 1 | Run 2 |
-| --- | ---: | ---: |
-| Load model | 38.421 | 10.897 |
-| First inference call | 8.117 | 8.052 |
-| Inference call, median | 7.935 | 7.909 |
-| Inference call, p95 | 7.975 | 7.990 |
-| With copies, median | 8.513 | 8.492 |
-| With copies, p95 | 8.573 | 8.576 |
+- The warm Coralboard figures include copying the input to a device buffer and reading the output. The inference call alone had a median of 2.822 ms. The other two columns time `invoke()`, which includes the transfer to the Edge TPU. The timed sections are close but not identical.
+- These are results for one model on complete systems, not a ranking of the accelerators. The Dev Board figure is mostly [int8 conversion on its CPU](WEEK1.md#same-model-on-the-mendel-dev-board).
+- The reference CPU run gave an int8 output of 14 for the same class. The devices round differently, so small differences are expected. One image says nothing about accuracy.
 
-All outputs within each run were identical. The NPU ran at 1 GHz and the board stayed below 42 °C.
+#### The example's model file is slower than a new build
 
-| Run 1 on each device | Coralboard SL | USB Accelerator |
-| --- | ---: | ---: |
-| First inference call | 8.117 ms | 12.924 ms |
-| Median after warm-up | 8.513 ms (with copies) | 4.206 ms (includes USB transfer) |
-| Top class | 281, tabby cat | 281, tabby cat |
-| Top score (int8 output) | 0.546875 (12) | 0.558594 (15) |
+`setup_demo.py` downloads a precompiled `MobileNetv2_int8.vmfb` (tag `v2.3.0`, SHA-256 `b1566abf…`). On the same board, runtime, and input, it took more than twice as long as the build above. The two files were measured in turn, twice each, and all outputs within each run were identical.
 
-- After warm-up, the USB Accelerator took about half as long. The first inference was faster on the Coralboard.
-- The first call on the Coralboard was only about 2% slower than the later ones. The first call on the USB Accelerator took about three times as long as the later ones.
-- The timed sections are close but not identical: the USB figure leaves out copying the input into the interpreter and reading the output from it.
-- The input is the same, but each device needs its own compiled model file. It is not confirmed that the board's `.vmfb` was compiled from the same `.tflite`, so the small score difference says nothing about accuracy.
-- In both runs, the first 9 or 10 measured calls took 7.3–7.7 ms before settling at 7.8–8.0 ms. The cause is unknown.
+| Median after warm-up (ms) | Example's file, run 1 | New build, run 1 | Example's file, run 2 | New build, run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Inference call | 7.788 | 2.822 | 7.795 | 2.814 |
+| With copies | 8.356 | 3.165 | 8.368 | 3.141 |
+
+The runtime's `--torq_profile_host` log shows that the extra time is spent waiting for the NPU: 6.85 ms for the example's file and 2.28 ms for the new build in one inference. CPU work and copies were about the same.
+
+The reason is not confirmed. Compiler version 2.3.0 gave a file with the same size and outputs as 2.3.2, so the compiler version alone does not explain it. The example's file also gives slightly different outputs (12 instead of 9 for the top class), so it was probably built from a different intermediate file. Its first 9 or 10 calls after warm-up are about 0.5 ms faster than the rest, which the new build does not show.
 
 ### Input conversion wraps 255 to −128
 
@@ -192,5 +206,4 @@ The module loaded without errors, and the file was still in place after a reboot
 - [ ] **Five-second sound files** · By calculation from the code, these take 129 tokens and therefore use the 512-token model (2185 ms in the README) instead of the 128-token model (389 ms). Measure whether trimming them to 4.96 seconds is faster.
 - [ ] **Why indexing and startup are slower than the official figures** · microSD read speed is one candidate.
 - [ ] **`cdc_acm` with a real device** · Loading the driver is confirmed. Check that it loads automatically and creates `/dev/ttyACM0` when a USB serial device is plugged in.
-- [ ] **Comparison with first-generation Coral** · The input now matches. Compile the board's `.vmfb` from the same `.tflite` as the Edge TPU model, then measure again. Also run the Mendel Dev Board.
-- [ ] **Faster first calls** · Find out why the first 9 or 10 calls after warm-up are about 0.5 ms faster than the rest.
+- [ ] **Slow example model** · Find out how the example's `MobileNetv2_int8.vmfb` was built and which operations take the extra NPU time.

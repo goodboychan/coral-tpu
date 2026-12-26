@@ -105,7 +105,7 @@ To collect the log from a board connected to the GX10 over USB, run `mkdir -p re
 The official releases of both the first-generation `edgetpu_compiler` and Synaptics `torq-compiler` run on **x86-64 Linux**. The GX10 is ARM64. The two hardware demos above include a precompiled `.tflite` and `.vmfb`, respectively. [Edge TPU Compiler requirements](https://coral.ai/docs/edgetpu/compiler/) · [Torq compiler requirements](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/introduction.html)
 
 - **Edge TPU** · Get `edgetpu_compiler` on an x86-64 PC as shown in [Edge TPU compile result](#edge-tpu-compile-result). To compile the bird model used above, download the uncompiled [bird_quant.tflite](https://github.com/google-coral/test_data/blob/master/mobilenet_v2_1.0_224_inat_bird_quant.tflite) to a lab directory on that PC. Run `mkdir -p compiled`, then the same compiler command with `mobilenet_v2_1.0_224_inat_bird_quant.tflite` as the input. Keep the model and the operation placement log from the output directory.
-- **Torq** · On an x86-64 PC, create a separate Python 3.12 virtual environment and install `torq-compiler` and `torq-runtime` versions that match the board's runtime. In the directory with the vendor's MobileNetV2 MLIR file, build with `torq-compile MobileNetV2_int8.mlir -o mobilenetv2_int8.vmfb`. Before deploying to hardware, check the model guide for the `--torq-hw` option and runtime version specified for your board. [Torq Quickstart](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/getting_started.html)
+- **Torq** · On an x86-64 PC, create a separate Python 3.12 virtual environment and install `torq-compiler` and `torq-runtime` versions that match the board's runtime. In the directory with the vendor's MobileNetV2 MLIR file, build with `torq-compile MobileNetV2_int8.mlir -o mobilenetv2_int8.vmfb`. Before deploying to hardware, check the model guide for the `--torq-hw` option and runtime version specified for your board. The commands used for the Coralboard SL are in the [lab notes](CORALBOARD.md#same-model-and-input-on-three-coral-devices). [Torq Quickstart](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/getting_started.html)
 - **Google Coral NPU simulator** · Clone the [public source](https://github.com/google-coral/coralnpu-compiler) into a separate Linux build directory and follow that commit's README for submodule initialization, patches, and the Bazel build. The README we checked lists Bazel 9.1.0, Clang/LLD 19, CMake 3.26 or later, and Python 3.13. An ARM64 target label alone does not prove that a native GX10 build will work. After building, run `./examples/mobilenetv2-jax-aot/test_classify.sh` from the repository root. It converts a JAX MobileNetV2 to StableHLO and VMFB, then classifies an image using the host and simulator. Label this time as a simulation result. [Google example](https://developers.google.com/coral/guides/software/using-mlir-compiler)
 
 ### Edge TPU compile result
@@ -215,7 +215,7 @@ uv run --no-project --python 3.11 --with ai-edge-litert==2.5.0 --with numpy \
 | Top class | 281, tabby cat | 281, tabby cat |
 | Top score | 0.558594 | 0.554688 |
 
-The times cover only `interpreter.invoke()`, not setting the input or reading the output. The first inference took about 8.7 ms longer than later ones. Sending 3.89 MiB of parameters over USB once would explain a gap of that size, but the transfer was not measured separately. Loading took about 4.1 seconds on each repeated run, and the cause has not been found.
+The times cover only `interpreter.invoke()`, not setting the input or reading the output. The first inference took about 8.7 ms longer than later ones. Sending 3.89 MiB of parameters over USB once would explain a gap of that size, but the transfer was not measured separately. Loading took about 4.1 seconds on each repeated run, and the cause has not been found. The [Dev Board](#same-model-on-the-mendel-dev-board) loaded the same model in about 0.27 seconds with the same runtime version, so the delay seems specific to the USB or Windows setup.
 
 #### Set int8 inputs before every run
 
@@ -229,3 +229,45 @@ An early version of the benchmark set the input once and then called `invoke()` 
 The benchmark now sets the input before every run, outside the timed section, and warns if any output differs from the first one. When measuring latency, always check the output against a reference as well.
 
 The CPU reference uses `ai-edge-litert` because `tflite_runtime` 2.5 gave a score of 0 for every class of this model on the CPU. Its fully connected layer returned wrong values; that layer's weights are quantized per channel.
+
+#### Same model on the Mendel Dev Board
+
+On December 26, 2026, the same compiled model, input, and script ran on a first-generation Coral Dev Board, where the Edge TPU is connected over PCIe. The board had Mendel 5.3, Python 3.7.3, PyCoral 2.0.0, and runtime version 14 already installed. Its Mendel apt repository also returned 404, so a missing package would have to come from the GitHub releases above.
+
+With the board connected over USB and an MDT key registered (`mdt shell` does this on first use), run these commands in WSL from the root of this repository:
+
+```bash
+board=mendel@192.168.101.2
+key=~/.config/mdt/keys/mdt.key
+ssh -i $key $board 'mkdir -p coral-week1'
+scp -i $key coral_lab/edge_npy_bench.py coral_lab/edge_smoke.py \
+  ~/coral-week1/edgetpu/compiled/MobileNetV2_int8_edgetpu.tflite \
+  ~/coral-week1/edgetpu/sample_input.npy ~/coral-week1/edgetpu/labels.json $board:coral-week1/
+ssh -i $key $board 'cd coral-week1 && python3 edge_npy_bench.py MobileNetV2_int8_edgetpu.tflite \
+  sample_input.npy --labels labels.json --device pci:0 --output results/run1.json'
+```
+
+| Item | Dev Board, run 1 | Dev Board, run 2 | USB Accelerator |
+| --- | ---: | ---: | ---: |
+| Load model | 272.738 ms | 260.176 ms | 4143.963 ms |
+| First inference | 15.163 ms | 13.861 ms | 12.924 ms |
+| Median after warm-up (50 runs) | 8.011 ms | 8.274 ms | 4.206 ms |
+| Min to max after warm-up | 6.081–9.325 ms | 6.083–9.749 ms | 4.181–4.260 ms |
+| Top class (int8 output) | 281, tabby cat (15) | 281, tabby cat (15) | 281, tabby cat (15) |
+
+The top five classes and scores matched the USB Accelerator exactly. The Dev Board was slower and less steady, and both effects come from its CPU rather than its Edge TPU.
+
+- **The int8 conversion runs on the CPU.** To flip the top bit of each input value, the runtime [loops over the input one byte at a time](https://github.com/google-coral/libedgetpu/blob/3164995622300286ef2bb14d7fdc2792dae045b7/api/layer_information.cc#L127), and this happens inside `invoke()`. The input has 150,528 bytes.
+- **The CPU clock changes with load.** The board's default `ondemand` governor moves between 500 MHz and 1.5 GHz.
+
+Two follow-up tests support this. The first compared this model with Google's bird model, which has uint8 input and output and needs no conversion. A temporary busy loop on another core held the clock at 1.5 GHz.
+
+| Median per inference | This model (int8) | Bird model (uint8) |
+| --- | ---: | ---: |
+| Dev Board, default clock | 7.99 ms (CPU time 5.62) | 3.28 ms (CPU time 0.58) |
+| Dev Board, clock held at 1.5 GHz | 6.13 ms (CPU time 3.94) | 2.84 ms (CPU time 0.38) |
+| USB Accelerator, Windows PC | 4.231 ms | 4.139 ms |
+
+Without the CPU time, both models wait about 2.2–2.7 ms on the Dev Board. On the fast PC the conversion hardly shows. In the second test, with 200 runs of this model, holding the clock reduced the standard deviation from about 1.1 ms to 0.26 ms.
+
+The 8 ms figure is therefore a result for this model on this board, not the speed of the Edge TPU over PCIe. A version of the model with uint8 input and output should avoid the conversion, but this has not been tested.
