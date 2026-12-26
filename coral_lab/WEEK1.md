@@ -232,7 +232,7 @@ The CPU reference uses `ai-edge-litert` because `tflite_runtime` 2.5 gave a scor
 
 #### Same model on the Mendel Dev Board
 
-On December 26, 2026, the same compiled model, input, and script ran on a first-generation Coral Dev Board, where the Edge TPU is connected over PCIe. The board had Mendel 5.3, Python 3.7.3, PyCoral 2.0.0, and runtime version 14 already installed. Its Mendel apt repository also returned 404, so a missing package would have to come from the GitHub releases above.
+On December 26, 2026, the same compiled model, input, and script ran on a first-generation Coral Dev Board, where the Edge TPU is connected over PCIe. The board had Mendel 5.3, Python 3.7.3, PyCoral 2.0.0, and runtime version 14 already installed. The host name of its Mendel apt repository (`mendel-linux.org`) did not resolve that day, and `coral-edgetpu-stable` returned 404, so a missing package would have to come from the GitHub releases above.
 
 With the board connected over USB and an MDT key registered (`mdt shell` does this on first use), run these commands in WSL from the root of this repository:
 
@@ -270,4 +270,75 @@ Two follow-up tests support this. The first compared this model with Google's bi
 
 Without the CPU time, both models wait about 2.2–2.7 ms on the Dev Board. On the fast PC the conversion hardly shows. In the second test, with 200 runs of this model, holding the clock reduced the standard deviation from about 1.1 ms to 0.26 ms.
 
-The 8 ms figure is therefore a result for this model on this board, not the speed of the Edge TPU over PCIe. A version of the model with uint8 input and output should avoid the conversion, but this has not been tested.
+The 8 ms figure is therefore a result for this model on this board, not the speed of the Edge TPU over PCIe. The next section confirms this with a uint8 version of the same model.
+
+#### Same model with uint8 input and output
+
+[`uint8_io.py`](uint8_io.py) adds a `QUANTIZE` operation at the input and output of the uncompiled model. The zero points move from -128 to 0 and the scales stay the same, so no precision is lost. The change needs no retraining or original training code. Run these commands on the x86-64 PC from the root of this repository, with `board` and `key` set as above:
+
+```bash
+week1=~/coral-week1/edgetpu
+uv run --no-project --python 3.12 --with ai-edge-litert --with flatbuffers \
+  python coral_lab/uint8_io.py $week1/MobileNetV2_int8.tflite $week1/MobileNetV2_uint8io.tflite
+uv run --no-project --with numpy python -c "import sys, numpy as np; x = np.load(sys.argv[1]); np.save(sys.argv[2], (x.astype(int) + 128).astype(np.uint8))" \
+  $week1/sample_input.npy $week1/sample_input_uint8.npy
+$week1/edgetpu-repo/compiler/x86_64/edgetpu_compiler --show_operations --out_dir $week1/compiled \
+  $week1/MobileNetV2_uint8io.tflite
+scp -i $key $week1/compiled/MobileNetV2_uint8io_edgetpu.tflite $week1/sample_input_uint8.npy $board:coral-week1/
+ssh -i $key $board 'cd coral-week1 && python3 edge_npy_bench.py MobileNetV2_uint8io_edgetpu.tflite \
+  sample_input_uint8.npy --labels labels.json --device pci:0 --output results/uint8io1.json'
+```
+
+The compiler mapped all 67 operations to the Edge TPU, including both `QUANTIZE` operations, and the on-chip memory use did not change. The two models were then measured in turn on the Dev Board on December 26, with the default CPU clock setting:
+
+| Item | int8, run 1 | uint8, run 1 | int8, run 2 | uint8, run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| First inference | 13.330 ms | 13.456 ms | 13.726 ms | 13.436 ms |
+| Median after warm-up (50 runs) | 8.483 ms | 2.798 ms | 7.985 ms | 3.291 ms |
+| p95 after warm-up | 9.078 ms | 3.818 ms | 9.378 ms | 3.331 ms |
+| Top class score | 0.558594 | 0.558594 | 0.558594 | 0.558594 |
+
+- **Speed** · Over 200 more runs each, the median fell from 8.12 ms to 2.86 ms, and the CPU time per inference from 5.65 ms to 0.78 ms. This confirms that the int8 conversion on the CPU caused most of the 8 ms.
+- **Same results** · All 1,000 outputs matched exactly, after allowing for the shift of 128, for nine inputs: the sample, four random tensors, and four shifted or mirrored copies of the sample. The uncompiled models also matched for the same kinds of input on the PC.
+- **First inference** · It did not improve, because it also includes sending the parameters to the Edge TPU.
+
+If an int8 model is slow on a board with a slow CPU, check the input type before looking for unsupported operations. The compiler log does not show this conversion.
+
+#### Live camera on the Mendel Dev Board
+
+[`camera_classify.py`](devboard/camera_classify.py) classifies frames from the Coral Camera with Google's bird model and prints the result as text, so no display is needed. Camera frames converted to RGB are already uint8, and this model's quantization matches the 0–255 pixel range, so frames go in without any conversion.
+
+Fetch the model and labels on the PC, copy them with the script, and run it. `board` and `key` are the variables set above. Use `--rotate` only if the camera is upside down, and check `last_frame.png` after the first run: the scene in it must be upright.
+
+```bash
+python3 coral_lab/fetch_assets.py assets/edgetpu
+scp -i $key coral_lab/devboard/camera_classify.py assets/edgetpu/inat_bird_labels.txt \
+  assets/edgetpu/mobilenet_v2_1.0_224_inat_bird_quant_edgetpu.tflite $board:coral-week1/
+ssh -t -i $key $board 'cd coral-week1 && python3 camera_classify.py \
+  mobilenet_v2_1.0_224_inat_bird_quant_edgetpu.tflite inat_bird_labels.txt \
+  --rotate --seconds 30 --save-frame last_frame.png --output results/camera1.json'
+```
+
+A 12-second test on December 26, with 316 frames after warm-up, gave:
+
+| Step | Median | p95 |
+| --- | ---: | ---: |
+| Copy the frame into the input tensor | 0.20 ms | 0.24 ms |
+| `invoke()` | 3.48 ms | 3.54 ms |
+| Read the output and pick the top class | 0.05 ms | 0.07 ms |
+| Camera timestamp to finished result | 24.73 ms | 28.01 ms |
+
+- The script processed 30.0 frames per second, which is the camera's own rate at 640×480. Inference is a small part of the total delay. The rest covers frame transfer, cropping, scaling, and color conversion, which were not timed separately.
+- The model only knows birds, so it can name a bird when none is in view. In this test, an empty room scored up to 0.43 for one species. The default threshold is therefore 0.5, and a score near it should not be trusted.
+- Orientation matters. In a 30-second run with `--rotate` on a camera that was already upright, a parrot photo on a monitor was never recognized, and other species scored up to 0.76. Turning the saved last frame by 180 degrees changed the Scarlet Macaw score from 0.00 to 0.49 and made it the top class.
+- Exposure and size matter too. In a second run without `--rotate`, the parrot was upright but still not recognized. It filled only part of the frame, and 79% of the pixels in the photo had a color channel at 250 or more, probably because the camera exposed for the dark screen around it. Tests with the original photo on a dark background separated the two effects:
+
+  | Photo height in the 224-pixel input | Normal exposure | Simulated 2× | Simulated 4× |
+  | --- | ---: | ---: | ---: |
+  | 144 pixels | 0.01 | 0.00 | 0.00 |
+  | 220 pixels | 0.65 | 0.54 | 0.02 |
+
+  The values are Scarlet Macaw scores. This camera driver lists no exposure controls in `v4l2-ctl`, so fill the frame with the bird, use a light background, and lower the monitor brightness. The script prints the overexposed share as `clip`.
+- With those changes, live recognition worked. In a third run, once the camera was pointed at the photo on a light page (`clip` 7%), Scarlet Macaw was the only class shown for the last 9 seconds, with printed scores from 0.34 to 0.76. A few printed frames fell below the 0.3 threshold used for that run. The bird was off center and its head was partly cut off in the last frame, so better framing may raise the score.
+- Only the center square of the frame is used, so keep the whole bird inside it. With Google's `parrot.jpg`, the full picture squeezed to a square scored 0.75 for Scarlet Macaw, but a center crop that cut off part of the bird scored 0.34.
+- Use GStreamer to read this camera. In the same session, `v4l2-ctl --stream-mmap` stopped after the first frame, while GStreamer received 30 frames per second at 640×480, 1280×720, and 1920×1080.

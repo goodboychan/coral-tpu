@@ -8,6 +8,7 @@ after image_classification/setup_demo.py has downloaded the model.
 Two times are reported for each run:
   infer  the runtime's inference call, the section run_cli.py prints as "Time:"
   total  copying the input to a device buffer + infer + reading the output
+The mean CPU time of this process during "total", over all threads, is also reported.
 """
 import argparse
 import hashlib
@@ -59,25 +60,29 @@ def measure(model, tensor, warmup, runs):
                              f"{tuple(expected.shape)} {np.dtype(expected.dtype)}")
 
     def run():
+        cpu_start = time.process_time()
         # The default dmabuf allocator needs inputs in device buffers.
         copy_ms, source = elapsed_ms(lambda: runner.allocate_device_array(tensor))
         infer_ms, outputs = elapsed_ms(lambda: runner.infer([source]))
         read_ms, output = elapsed_ms(lambda: np.array(outputs[0].to_host()).reshape(-1))
-        return infer_ms, copy_ms + infer_ms + read_ms, output
+        cpu_ms = (time.process_time() - cpu_start) * 1000.0
+        return infer_ms, copy_ms + infer_ms + read_ms, cpu_ms, output
 
-    first_infer, first_total, raw = run()
+    first_infer, first_total, _, raw = run()
     for _ in range(warmup):
         run()
-    infer, total, changed = [], [], 0
+    infer, total, cpu, changed = [], [], [], 0
     for _ in range(runs):
-        infer_ms, total_ms, output = run()
+        infer_ms, total_ms, cpu_ms, output = run()
         infer.append(infer_ms)
         total.append(total_ms)
+        cpu.append(cpu_ms)
         changed += not np.array_equal(output, raw)
     return {
         "load_ms": load_ms, "first_invoke_ms": first_infer, "first_total_ms": first_total,
         **{f"warm_{key}": value for key, value in summary(infer).items()},
         **{f"warm_total_{key}": value for key, value in summary(total).items()},
+        "warm_cpu_mean_ms": statistics.mean(cpu),
         "samples_ms": infer, "samples_total_ms": total, "runs_with_different_output": changed,
     }, raw
 
@@ -147,6 +152,7 @@ def main():
         print(f"warm {name}    " + "  ".join(f"{key} {result[f'{prefix}{key}_ms']:.3f}"
                                             for key in ("median", "p95", "min", "max", "stdev"))
               + f" ms ({args.runs} runs after {args.warmup} warm-up)")
+    print(f"warm CPU time mean {result['warm_cpu_mean_ms']:.3f} ms per run")
     for item in top:
         print(f"  {item['id']:>4}  {item['score']:.6f} ({item['raw']:>4})  {item['label']}")
     if result["runs_with_different_output"]:

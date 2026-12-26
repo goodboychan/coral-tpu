@@ -111,13 +111,14 @@ sl2610-examples/.venv/bin/python npy_bench.py sample_input.npy --model MobileNet
 
 | First run on each device | Coralboard SL | USB Accelerator | Mendel Dev Board |
 | --- | ---: | ---: | ---: |
-| First inference | 3.476 ms | 12.924 ms | 15.163 ms |
+| First inference call | 3.476 ms | 12.924 ms | 15.163 ms |
 | Median after warm-up (50 runs) | 3.165 ms | 4.206 ms | 8.011 ms |
 | p95 after warm-up | 3.198 ms | 4.251 ms | 9.130 ms |
 | Top class (int8 output) | 281, tabby cat (9) | 281, tabby cat (15) | 281, tabby cat (15) |
 
-- The warm Coralboard figures include copying the input to a device buffer and reading the output. The inference call alone had a median of 2.822 ms. The other two columns time `invoke()`, which includes the transfer to the Edge TPU. The timed sections are close but not identical.
-- These are results for one model on complete systems, not a ranking of the accelerators. The Dev Board figure is mostly [int8 conversion on its CPU](WEEK1.md#same-model-on-the-mendel-dev-board).
+- The Coralboard model file is `MobileNetV2_int8_sl2610.vmfb` (SHA-256 `f109e6f3…`).
+- The warm Coralboard figures include copying the input to a device buffer and reading the output. The inference call alone had a median of 2.822 ms. The first inference is the call alone; with the copies it took 4.287 ms. The other two columns time `invoke()`, which includes the transfer to the Edge TPU. The timed sections are close but not identical.
+- These are results for one model on complete systems, not a ranking of the accelerators. The Dev Board figure is mostly [int8 conversion on its CPU](WEEK1.md#same-model-on-the-mendel-dev-board). With [uint8 input and output](WEEK1.md#same-model-with-uint8-input-and-output), the same model took about 3 ms there and gave the same results.
 - The reference CPU run gave an int8 output of 14 for the same class. The devices round differently, so small differences are expected. One image says nothing about accuracy.
 
 #### The example's model file is slower than a new build
@@ -132,6 +133,81 @@ sl2610-examples/.venv/bin/python npy_bench.py sample_input.npy --model MobileNet
 The runtime's `--torq_profile_host` log shows that the extra time is spent waiting for the NPU: 6.85 ms for the example's file and 2.28 ms for the new build in one inference. CPU work and copies were about the same.
 
 The reason is not confirmed. Compiler version 2.3.0 gave a file with the same size and outputs as 2.3.2, so the compiler version alone does not explain it. The example's file also gives slightly different outputs (12 instead of 9 for the top class), so it was probably built from a different intermediate file. Its first 9 or 10 calls after warm-up are about 0.5 ms faster than the rest, which the new build does not show.
+
+### Torq and a USB Accelerator on the same board
+
+Plugging the USB Accelerator into the Coralboard removes the differences in CPU, operating system, and input from the table above. It answers which accelerator to use for this model on this board. It does not compare the chips alone: the board's USB host port runs at 480 Mb/s (USB 2.0), so the Edge TPU also pays for a slower link.
+
+[`compare_edgetpu.sh`](coralboard/compare_edgetpu.sh) runs both in turn and times the same section for each: setting the input, inference, and reading the output. The Edge TPU uses the [uint8 version](WEEK1.md#same-model-with-uint8-input-and-output) of the model, so the CPU does not convert the input.
+
+Google's own runtime releases date from 2021 and do not cover Python 3.12. This setup uses community builds from [`feranick/libedgetpu`](https://github.com/feranick/libedgetpu) (standard speed) and [`feranick/TFlite-builds`](https://github.com/feranick/TFlite-builds). They stay in one folder and are not installed on the system. NumPy 1.26.4 is included as a precaution, because the board's environment has NumPy 2 and `tflite_runtime` 2.17.1 may have been built for NumPy 1. Prepare the folder on the PC from the root of this repository:
+
+```bash
+bundle=~/coral-week1/edgetpu-arm64/edgetpu-usb
+week1=~/coral-week1
+mkdir -p $bundle/python $week1/edgetpu-arm64/dl
+(
+  cd $week1/edgetpu-arm64/dl
+  curl -fLO https://github.com/feranick/libedgetpu/releases/download/16.0TF2.17.1-1/libedgetpu1-std_16.0tf2.17.1-1.ubuntu24.04_arm64.deb
+  curl -fLO https://github.com/feranick/TFlite-builds/releases/download/v2.17.1/tflite_runtime-2.17.1-cp312-cp312-linux_aarch64.whl
+  uv run --no-project --with pip python -m pip download --no-deps --only-binary=:all: \
+    --platform manylinux2014_aarch64 --python-version 312 numpy==1.26.4
+  sha256sum -c <<'EOF'
+6d53b6f6f9a19a6685a488e0c262aed2b11b6ff8c953f10e0aa14a16122f0d37  libedgetpu1-std_16.0tf2.17.1-1.ubuntu24.04_arm64.deb
+8e544b9001d713dec0c220626ded61e25d7e60b8485e3c78c9a2ff652dbfbd00  tflite_runtime-2.17.1-cp312-cp312-linux_aarch64.whl
+EOF
+  dpkg-deb -x libedgetpu1-std_*.deb deb
+  cp -L deb/usr/lib/aarch64-linux-gnu/libedgetpu.so.1 $bundle/
+  for wheel in *.whl; do python3 -m zipfile -e "$wheel" $bundle/python; done
+)
+cp $week1/edgetpu/{sample_input.npy,sample_input_uint8.npy,labels.json} \
+  $week1/edgetpu/compiled/MobileNetV2_uint8io_edgetpu.tflite \
+  $week1/torq/MobileNetV2_int8_sl2610.vmfb \
+  coral_lab/edge_npy_bench.py coral_lab/edge_smoke.py \
+  coral_lab/coralboard/npy_bench.py coral_lab/coralboard/compare_edgetpu.sh $bundle/
+tar -C $week1/edgetpu-arm64 -czf $week1/edgetpu-arm64/edgetpu-usb.tgz edgetpu-usb
+```
+
+Copy `edgetpu-usb.tgz` to `/home/root` on the board with `adb push`. Then plug the USB Accelerator into the board's USB host port and run:
+
+```sh
+cd /home/root
+tar --no-same-owner -xzf edgetpu-usb.tgz
+sh edgetpu-usb/compare_edgetpu.sh
+```
+
+To undo the setup, delete the `edgetpu-usb` folder.
+
+Results from December 26, 2026, with 50 runs after warm-up in each round:
+
+| Item | Torq, round 1 | USB Accelerator, round 1 | Torq, round 2 | USB Accelerator, round 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Load model | 10.290 ms | 3209.027 ms | 10.956 ms | 3233.927 ms |
+| First inference call | 3.539 ms | 126.201 ms | 3.434 ms | 127.190 ms |
+| Median, inference call | 2.825 ms | 12.216 ms | 2.818 ms | 12.233 ms |
+| **Median with input and output** | **3.166 ms** | **12.498 ms** | **3.148 ms** | **12.511 ms** |
+| p95 with input and output | 3.297 ms | 12.925 ms | 3.203 ms | 12.591 ms |
+| Mean CPU time per run | 0.947 ms | 3.363 ms | 0.922 ms | 3.430 ms |
+
+For this model on this board, the built-in NPU is about four times as fast and uses less CPU time. The USB Accelerator took 4.2 ms on the PC and gave the same top five scores in both places.
+
+#### Where the 12 ms goes
+
+A small preload library logged the size and time of each USB request the runtime made. These are medians over 35 inferences in a separate run:
+
+| Phase of one `invoke()` | Time | Data |
+| --- | ---: | ---: |
+| Before the first transfer | 0.38 ms | |
+| Send instructions | 3.93 ms | 128,960 bytes |
+| Send the input | 4.30 ms | 150,528 bytes |
+| Wait for the first output data | 3.13 ms | |
+| Receive the output and finish | 0.44 ms | 1,000 bytes |
+
+- **About two thirds of the time is USB transfer.** The link delivered about 35 MB/s, below the nominal 60 MB/s of USB 2.0.
+- **The instructions are sent on every inference.** They are almost as large as the input. The compiler log only reports parameters, which stay on the chip after the first inference. Zero off-chip memory therefore does not mean that only the input is sent.
+- **The first inference also sends 4,048,192 bytes of parameters**, which accounts for the extra 114 ms or so.
+- **The chips cannot be ranked from this.** After the last input byte, the Edge TPU needed about 3.1 ms, close to the 2.8 ms of the Torq inference call. It may start computing before the transfer ends, so 3.1 ms is not its exact compute time.
+- **The long load time is not specific to Windows.** It was 3.2 seconds here and 4.1 seconds on the Windows PC, but 0.27 seconds for the Dev Board over PCIe.
 
 ### Input conversion wraps 255 to −128
 
