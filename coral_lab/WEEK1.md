@@ -22,7 +22,7 @@ The `cpu` or `gpu` shown in the host results is the GX10 device that JAX used. R
 
 ## USB Accelerator and Mendel Dev Board
 
-On the USB host, use **Python 3.6–3.9** with the Coral runtime and PyCoral installed. On a new Debian-based host, follow the official USB guide: register the Coral package repository, install `libedgetpu1-std` and `python3-pycoral`, and then reconnect the USB device. On December 25, 2026, the guide's `coral-edgetpu-stable` apt repository returned 404, so check that it is available first. Boot the Dev Board into its existing Mendel system, then run `mdt devices` and `mdt shell` on the connected PC to open a shell on the board. If SSH is already set up, you can use that instead. [USB get-started guide](https://coral.ai/docs/accelerator/get-started/) · [Dev Board get-started guide](https://coral.ai/docs/dev-board/get-started/)
+On the USB host, use **Python 3.6–3.9** with the Coral runtime and PyCoral installed. On a new Debian-based host, follow the official USB guide: register the Coral package repository, install `libedgetpu1-std` and `python3-pycoral`, and then reconnect the USB device. On December 25, 2026, the guide's `coral-edgetpu-stable` apt repository returned 404, so check that it is available first. If it is not, the same runtime is available from the [libedgetpu release](https://github.com/google-coral/libedgetpu/releases/tag/release-grouper) on GitHub. For Windows, see [Edge TPU inference result](#edge-tpu-inference-result). Boot the Dev Board into its existing Mendel system, then run `mdt devices` and `mdt shell` on the connected PC to open a shell on the board. If SSH is already set up, you can use that instead. [USB get-started guide](https://coral.ai/docs/accelerator/get-started/) · [Dev Board get-started guide](https://coral.ai/docs/dev-board/get-started/)
 
 The repository on the GX10 has the official MobileNetV2 bird classification model, its labels, and `parrot.jpg` in `assets/edgetpu/`. **On the GX10**, bundle them with the measurement script as shown below. The example sends the bundle to the USB host over SSH, and to Mendel over MDT from the PC connected by USB. If the PC running MDT is not the GX10, copy the bundle to that PC first.
 
@@ -80,7 +80,7 @@ cat /home/root/coral-mobilenet.log
 
 Results and network setup for the Coralboard SL are in the [Coralboard SL lab notes](CORALBOARD.md).
 
-If your Torq runtime supports repeated inference, run the following from the `sl2610-examples` directory in the same board shell. `run_cli.py` lowers the NPU clock to its minimum on exit, so the code raises it again before measuring. The default dmabuf allocator needs inputs in device buffers, so it sets `device_io=True`. The output is the mean of 30 runs after one warm-up run, using input prepared by the profiler. The bird and cat classification demos use different model weights and inputs, so match the model and input before calculating a speed ratio between the two generations. [Torq profiler](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/torq_runtime.html)
+If your Torq runtime supports repeated inference, run the following from the `sl2610-examples` directory in the same board shell. The code sets the NPU clock to its maximum before measuring. The default dmabuf allocator needs inputs in device buffers, so it sets `device_io=True`. The output is the mean of 30 runs after one warm-up run, using input prepared by the profiler. The bird and cat classification demos use different model weights and inputs, so match the model and input before calculating a speed ratio between the two generations. [Torq profiler](https://synaptics-torq.github.io/torq-compiler/v/latest/user-manual/torq_runtime.html)
 
 ```sh
 cd /home/root/sl2610-examples
@@ -137,7 +137,7 @@ mkdir -p compiled
 | On-chip memory remaining for parameters | 3.02 MiB |
 | Off-chip memory for parameters | 0 B |
 
-No operations fall back to the CPU, and all parameters fit in on-chip memory, so none need to be streamed to the device on every inference. This is the compiler's placement plan, not a speed or accuracy measurement. The compiled model has not yet been run on an Edge TPU.
+No operations fall back to the CPU, and all parameters fit in on-chip memory, so none need to be streamed to the device on every inference. This is the compiler's placement plan, not a speed or accuracy measurement. Measurements on a device are in [Edge TPU inference result](#edge-tpu-inference-result).
 
 A second compile gave the same placement and memory figures but a different SHA-256 for the output file. When comparing devices, copy the same compiled file to each one instead of compiling again.
 
@@ -145,3 +145,87 @@ Two parts of the log point to different causes when a model is slow:
 
 - **Operations on the CPU** · The model contains something the Edge TPU does not support. By default, the compiler also leaves everything after the first unsupported operation on the CPU, so the subgraph count can still be 1.
 - **Off-chip memory above 0 B** · The parameters do not all fit on the chip. The rest are sent again on every inference, which costs more over a slow USB link.
+
+### Edge TPU inference result
+
+On December 26, 2026, the compiled model ran on a Coral USB Accelerator connected to a Windows PC over USB 3 (5 Gbps). Windows was used because `usbipd-win` could not pass the device to WSL2 on this PC: Windows had reserved the TCP port it needs (3240).
+
+#### Setting up Windows
+
+The runtime is still available from Google's [libedgetpu release](https://github.com/google-coral/libedgetpu/releases/tag/release-grouper), and PyCoral from its [GitHub release](https://github.com/google-coral/pycoral/releases/tag/v2.0.0). These commands put a portable Python 3.9 and both packages in one folder. Run them in WSL from the root of this repository, after the compile step above. They need [uv](https://docs.astral.sh/uv/). Replace `YOUR_NAME` with your Windows user name.
+
+```bash
+win=/mnt/c/Users/YOUR_NAME/coral-edgetpu
+mkdir -p "$win/downloads" "$win/lab"
+curl -fL -o "$win/downloads/runtime.zip" \
+  https://github.com/google-coral/libedgetpu/releases/download/release-grouper/edgetpu_runtime_20221024.zip
+curl -fL -o "$win/downloads/python.zip" \
+  https://www.python.org/ftp/python/3.9.13/python-3.9.13-embed-amd64.zip
+echo "7f17d85e6f21ec861af3f9168043a7ec351b80e08c9f168013ab68e99410aee2  $win/downloads/runtime.zip" | sha256sum -c
+echo "938a1f3b80d580320836260612084d74ce094a261e36f9ff3ac7b9463df5f5e4  $win/downloads/python.zip" | sha256sum -c
+python3 -m zipfile -e "$win/downloads/runtime.zip" "$win/downloads"
+python3 -m zipfile -e "$win/downloads/python.zip" "$win/python39"
+
+release=https://github.com/google-coral/pycoral/releases/download/v2.0.0
+uv pip install --target "$win/python39/Lib/site-packages" --link-mode copy \
+  --python-platform x86_64-pc-windows-msvc --python-version 3.9 --only-binary :all: \
+  "numpy==1.26.4" "Pillow==11.3.0" \
+  "$release/pycoral-2.0.0-cp39-cp39-win_amd64.whl" \
+  "$release/tflite_runtime-2.5.0.post1-cp39-cp39-win_amd64.whl"
+printf '%s\r\n' 'python39.zip' '.' 'Lib\site-packages' '..\lab' > "$win/python39/python39._pth"
+
+runtime="$win/downloads/edgetpu_runtime"
+cp "$runtime/libedgetpu/throttled/x64_windows/edgetpu.dll" \
+   "$runtime/third_party/libusb_win/libusb-1.0.dll" "$win/python39/"
+cp coral_lab/edge_smoke.py coral_lab/edge_npy_bench.py "$win/lab/"
+cp ~/coral-week1/edgetpu/compiled/MobileNetV2_int8_edgetpu.tflite "$win/lab/"
+samples=https://huggingface.co/Synaptics/mobilenet_v2-int8-torq/resolve/4ab242ac3dec8afc59bf54cc5904230e86f403c0
+for file in sample_input.npy labels.json; do
+  curl -fL -o "$win/lab/$file" "$samples/$file"
+done
+```
+
+The `throttled` library uses the standard clock. On Windows, the runtime also needs the UsbDk driver. Install `downloads\edgetpu_runtime\third_party\usbdk\UsbDk_1.0.22_x64.msi` from that folder, then restart the PC. UsbDk is a system-wide USB driver, so save your work first. On this PC, the Google driver for the USB Accelerator was already installed, but the runtime listed no devices until UsbDk was installed and the PC was restarted.
+
+```bash
+"$win/python39/python.exe" -c 'from pycoral.utils.edgetpu import list_edge_tpus; print(list_edge_tpus())'
+```
+
+#### Measuring
+
+[`edge_npy_bench.py`](edge_npy_bench.py) times the first run and 50 runs after warm-up, and prints the top five classes. The second block runs the uncompiled model on the CPU as a reference for the expected classes.
+
+```bash
+(cd "$win/lab" && ../python39/python.exe edge_npy_bench.py MobileNetV2_int8_edgetpu.tflite sample_input.npy \
+  --labels labels.json --device usb:0 --output results/usb.json)
+```
+
+```bash
+uv run --no-project --python 3.11 --with ai-edge-litert==2.5.0 --with numpy \
+  python coral_lab/edge_npy_bench.py ~/coral-week1/edgetpu/MobileNetV2_int8.tflite "$win/lab/sample_input.npy" \
+  --labels "$win/lab/labels.json" --device cpu
+```
+
+| Item | USB Accelerator (Windows) | CPU reference (WSL2) |
+| --- | ---: | ---: |
+| Load model | 4143.963 ms | 45.198 ms |
+| First inference | 12.924 ms | 8.492 ms |
+| Median after warm-up (50 runs) | 4.206 ms | 8.385 ms |
+| p95 after warm-up | 4.251 ms | 8.501 ms |
+| Top class | 281, tabby cat | 281, tabby cat |
+| Top score | 0.558594 | 0.554688 |
+
+The times cover only `interpreter.invoke()`, not setting the input or reading the output. The first inference took about 8.7 ms longer than later ones. Sending 3.89 MiB of parameters over USB once would explain a gap of that size, but the transfer was not measured separately. Loading took about 4.1 seconds on each repeated run, and the cause has not been found.
+
+#### Set int8 inputs before every run
+
+An early version of the benchmark set the input once and then called `invoke()` repeatedly. Every even-numbered run gave a wrong class without any error, while the times looked normal. The Edge TPU runtime flips the top bit of each int8 input value in the input buffer itself, so the next run starts from changed data.
+
+| Run | Input buffer at the start | Top class |
+| --- | --- | --- |
+| Odd | Original | 281, tabby cat (correct) |
+| Even | Top bit flipped | 89, cockatoo, tied with 723, pinwheel (wrong) |
+
+The benchmark now sets the input before every run, outside the timed section, and warns if any output differs from the first one. When measuring latency, always check the output against a reference as well.
+
+The CPU reference uses `ai-edge-litert` because `tflite_runtime` 2.5 gave a score of 0 for every class of this model on the CPU. Its fully connected layer returned wrong values; that layer's weights are quantized per channel.
