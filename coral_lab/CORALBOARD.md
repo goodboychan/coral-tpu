@@ -209,6 +209,25 @@ A small preload library logged the size and time of each USB request the runtime
 - **The chips cannot be ranked from this.** After the last input byte, the Edge TPU needed about 3.1 ms, close to the 2.8 ms of the Torq inference call. It may start computing before the transfer ends, so 3.1 ms is not its exact compute time.
 - **The long load time is not specific to Windows.** It was 3.2 seconds here and 4.1 seconds on the Windows PC, but 0.27 seconds for the Dev Board over PCIe.
 
+### Do faster builds change the output?
+
+The top class had a raw int8 score of 9 with the new Torq build, 12 with the example's file, 14 on the CPU, and 15 on the Edge TPU. To see whether this is a pattern, all 1,000 outputs were compared for 64 inputs on December 26, 2026: the sample, `parrot.jpg`, and 20 scikit-image pictures, with a mirrored and a zoomed copy of each picture. The reference is the uncompiled `.tflite` on the PC with LiteRT's default CPU kernels. One step is 1/256 of the score range.
+
+| Compared with the CPU | Edge TPU | Example's Torq file | New Torq build |
+| --- | ---: | ---: | ---: |
+| Same top class | 61 of 64 | 61 of 64 | 61 of 64 |
+| Outputs that differ, median per image (of 1,000) | 4 | 10 | 9 |
+| Largest difference, median per image | 2 steps | 7 steps | 6 steps |
+| Largest difference, all images | 9 steps | 25 steps | 22 steps |
+| Mean signed difference at the CPU's top class | +0.25 steps | -7.19 steps | -7.56 steps |
+
+- **The new build is not less faithful than the slower example file.** Both differ from the CPU by a similar amount, so the speedup did not cost agreement in this test.
+- **Torq scores are lower in a consistent direction.** The top score is about 7 steps, or 0.03, below the CPU on average. The Edge TPU shows no such offset. The stage that causes it has not been identified. If an application uses a fixed score threshold, set it separately for each device.
+- **The top class changed only in close cases.** Where the devices disagreed with the CPU, its two best classes were at most 6 steps apart.
+- **The CPU is not an exact reference either.** LiteRT's reference kernels agreed with its default kernels on 62 of 64 top classes, and one output differed by 103 steps for a black-and-white silhouette.
+
+This measures agreement with the CPU, not accuracy. Many of these pictures do not belong to any ImageNet class, and there are no labels.
+
 ### Input conversion wraps 255 to −128
 
 `run_cli.py` subtracts 127 from each pixel and converts the result to int8. A value of 255 becomes 128, which is outside the int8 range and wraps to −128. The model card (`main`) says to subtract 128. This table compares the top-1 score for three conversions, with the int8 output in parentheses.
